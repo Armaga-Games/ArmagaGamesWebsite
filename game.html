@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Play Cruise | Armaga Games</title>
+    <meta name="description" content="Sail a cruise ship around tropical islands and pick up every passenger. A free 3D browser game from Armaga Games." />
+    <meta name="theme-color" content="#140a18" />
+    <link rel="icon" href="assets/icon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Work+Sans:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="game.css" />
+    <script type="importmap">
+      { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="nav">
+      <a class="brand" href="index.html" aria-label="Armaga Games home">
+        <img src="assets/icon.svg" alt="" width="32" height="32" />
+        <span>Armaga Games</span>
+      </a>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links" aria-label="Open menu">
+        <span aria-hidden="true"></span>
+      </button>
+      <nav class="nav-links" id="nav-links" aria-label="Primary">
+        <a href="index.html#games">Our Games</a>
+        <a href="index.html#team">Owners</a>
+        <a href="index.html#faq">FAQ</a>
+        <a href="game.html" aria-current="page" class="is-current">Game</a>
+        <a class="nav-cta" href="index.html#contact">Contact</a>
+      </nav>
+    </header>
+
+    <main id="main" class="game-page">
+      <div class="game-head">
+        <p class="eyebrow">Free browser game</p>
+        <h1>Cruise</h1>
+        <p class="lede">Steer your cruise ship around the islands and pick up every waiting passenger. Runs on a light low-poly world, so it stays smooth on most computers.</p>
+      </div>
+
+      <div class="stage" id="stage">
+        <canvas id="game-canvas" aria-label="Cruise ship game view"></canvas>
+
+        <div class="hud" id="hud" hidden>
+          <div class="hud-item"><span class="hud-label">Passengers</span><span id="hud-count">0 / 12</span></div>
+          <div class="hud-item"><span class="hud-label">Time</span><span id="hud-time">0:00</span></div>
+          <div class="hud-item"><span class="hud-label">Speed</span><span id="hud-speed">0 kn</span></div>
+          <div class="hud-compass" title="Nearest passenger">
+            <svg id="hud-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 20 20 12 15 4 20Z" fill="currentColor"/></svg>
+            <span id="hud-dist">0 m</span>
+          </div>
+        </div>
+
+        <div class="toast" id="toast" role="status" aria-live="polite"></div>
+        <button class="fs-btn" id="fs-btn" type="button" aria-label="Toggle fullscreen">Fullscreen</button>
+
+        <div class="touch" id="touch" hidden>
+          <div class="touch-group">
+            <button type="button" data-input="left" aria-label="Steer left">◀</button>
+            <button type="button" data-input="right" aria-label="Steer right">▶</button>
+          </div>
+          <div class="touch-group">
+            <button type="button" data-input="brake" aria-label="Brake">■</button>
+            <button type="button" data-input="throttle" aria-label="Throttle">▲</button>
+          </div>
+        </div>
+
+        <div class="overlay" id="overlay">
+          <div class="overlay-card">
+            <h2 id="overlay-title">Set sail</h2>
+            <p id="overlay-text">Collect all 12 passengers as fast as you can.</p>
+            <button class="btn btn-primary" id="start-btn" type="button">Set sail</button>
+          </div>
+        </div>
+      </div>
+
+      <ul class="controls" aria-label="Controls">
+        <li><kbd>W</kbd> or <kbd>↑</kbd><span>Throttle</span></li>
+        <li><kbd>S</kbd> or <kbd>↓</kbd><span>Brake and reverse</span></li>
+        <li><kbd>A</kbd> <kbd>D</kbd> or <kbd>←</kbd> <kbd>→</kbd><span>Steer</span></li>
+        <li><kbd>Shift</kbd><span>Boost</span></li>
+        <li><kbd>Esc</kbd><span>Pause</span></li>
+      </ul>
+    </main>
+
+    <footer class="footer">
+      <div class="footer-top">
+        <div>
+          <a class="brand" href="index.html"><img src="assets/icon.svg" alt="" width="32" height="32" /><span>Armaga Games</span></a>
+          <p class="footer-tagline">Indie games for headsets and desktops.</p>
+        </div>
+      </div>
+      <p class="footer-copy">&copy; <span id="year">2026</span> Armaga Games. All rights reserved.</p>
+    </footer>
+
+    <script src="script.js"></script>
+    <script type="module" src="game.js"></script>
+  </body>
+</html>
