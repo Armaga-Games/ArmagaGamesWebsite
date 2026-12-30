@@ -17,8 +17,9 @@
 
 .toast { position: absolute; left: 50%; bottom: 22px; transform: translate(-50%, 12px); padding: 10px 20px; border-radius: 999px; background: rgba(20, 10, 24, .85); font-weight: 700; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
-.fs-btn { position: absolute; right: 16px; bottom: 16px; padding: 8px 14px; font: inherit; font-size: .8rem; font-weight: 600; color: var(--text); background: rgba(20, 10, 24, .72); border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
-.fs-btn:hover { border-color: var(--orange); }
+.fs-btn, .quality-btn { position: absolute; right: 16px; bottom: 16px; padding: 8px 14px; font: inherit; font-size: .8rem; font-weight: 600; color: var(--text); background: rgba(20, 10, 24, .72); border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
+.quality-btn { right: 128px; }
+.fs-btn:hover, .quality-btn:hover { border-color: var(--orange); }
 
 .overlay { position: absolute; inset: 0; display: grid; place-items: start center; padding: 8% 20px 20px; background: radial-gradient(circle at 50% 60%, rgba(20, 10, 24, .35), rgba(20, 10, 24, .8)); }
 .overlay[hidden] { display: none; }
@@ -42,5 +43,6 @@ kbd { display: inline-block; min-width: 28px; padding: 3px 8px; text-align: cent
 @media (max-width: 760px) {
   .hud-item { min-width: 0; padding: 6px 10px; font-size: 1rem; }
   .fs-btn { display: none; }
+  .quality-btn { right: auto; bottom: auto; left: 16px; top: 84px; }
 }
 

@@ -13,7 +13,7 @@
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="game.css" />
     <script type="importmap">
-      { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+      { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }
     </script>
   </head>
   <body>
@@ -40,7 +40,7 @@
       <div class="game-head">
         <p class="eyebrow">Free browser game</p>
         <h1>Cruise</h1>
-        <p class="lede">Steer your cruise ship around the islands and pick up every waiting passenger. Runs on a light low-poly world, so it stays smooth on most computers.</p>
+        <p class="lede">Steer your cruise ship around the islands and pick up every waiting passenger. On an older computer, switch Quality to Low.</p>
       </div>
 
       <div class="stage" id="stage">
@@ -57,6 +57,7 @@
         </div>
 
         <div class="toast" id="toast" role="status" aria-live="polite"></div>
+        <button class="quality-btn" id="quality-btn" type="button">Quality: High</button>
         <button class="fs-btn" id="fs-btn" type="button" aria-label="Toggle fullscreen">Fullscreen</button>
 
         <div class="touch" id="touch" hidden>

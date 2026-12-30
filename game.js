@@ -1,9 +1,29 @@
 import * as THREE from "three";
+import {
+  createContactShadow,
+  createLighthouseBeams,
+  createWater,
+  loadSky,
+  softDotTexture,
+  sunUniforms,
+} from "./game-graphics.js";
+import {
+  FUNNEL_TOPS,
+  createBuoys,
+  createIslandModel,
+  createLighthouseModel,
+  createPalms,
+  createPassengerModel,
+  createRockModel,
+  createShipModel,
+} from "./game-models.js";
+import { createParticles, createPostProcessing } from "./game-effects.js";
 
 const WORLD_RADIUS = 190;
 const SHIP_RADIUS = 3.5;
 const PICKUP_TOTAL = 12;
 const BEST_TIME_KEY = "armaga-cruise-best";
+const QUALITY_KEY = "armaga-cruise-quality";
 
 const stage = document.getElementById("stage");
 const canvas = document.getElementById("game-canvas");
@@ -20,10 +40,11 @@ const hudDistance = document.getElementById("hud-dist");
 const toast = document.getElementById("toast");
 const fullscreenButton = document.getElementById("fs-btn");
 const touchControls = document.getElementById("touch");
+const qualityButton = document.getElementById("quality-btn");
 
 let renderer;
 try {
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
 } catch (error) {
   overlayTitle.textContent = "WebGL not available";
   overlayText.textContent = "Your browser or graphics driver could not start 3D graphics. Try another browser.";
@@ -43,21 +64,6 @@ function createRandom(seed) {
   };
 }
 
-const materialCache = new Map();
-function flatMaterial(color) {
-  if (!materialCache.has(color)) {
-    materialCache.set(color, new THREE.MeshLambertMaterial({ color, flatShading: true }));
-  }
-  return materialCache.get(color);
-}
-
-function addMesh(parent, geometry, color, x = 0, y = 0, z = 0) {
-  const mesh = new THREE.Mesh(geometry, flatMaterial(color));
-  mesh.position.set(x, y, z);
-  parent.add(mesh);
-  return mesh;
-}
-
 function waveHeight(x, z, time) {
   return (
     Math.sin(x * 0.09 + time * 1.1) * 0.18 +
@@ -68,99 +74,49 @@ function waveHeight(x, z, time) {
 
 /* ---------- Scene ---------- */
 
-const SKY_COLOR = 0x9fd8f0;
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(SKY_COLOR);
-scene.fog = new THREE.Fog(SKY_COLOR, 90, 330);
+scene.background = new THREE.Color(0x9fd8f0);
+scene.fog = new THREE.Fog(0xb9d6e4, 140, 480);
 
-const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 600);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x3a7ca5, 1.0));
-const sunLight = new THREE.DirectionalLight(0xfff1d6, 1.1);
-sunLight.position.set(-50, 80, 30);
-scene.add(sunLight);
+const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 900);
 
-const sun = new THREE.Mesh(
-  new THREE.SphereGeometry(10, 10, 8),
-  new THREE.MeshBasicMaterial({ color: 0xfff2c0, fog: false })
-);
-scene.add(sun);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-/* Water: one plane whose heights are animated on the CPU at a low rate. */
-const waterGeometry = new THREE.PlaneGeometry(900, 900, 110, 110);
-waterGeometry.rotateX(-Math.PI / 2);
-const waterPositions = waterGeometry.attributes.position;
-const waterBase = new Float32Array(waterPositions.count * 2);
-for (let i = 0; i < waterPositions.count; i++) {
-  waterBase[i * 2] = waterPositions.getX(i);
-  waterBase[i * 2 + 1] = waterPositions.getZ(i);
-}
-const water = new THREE.Mesh(waterGeometry, flatMaterial(0x1f93cf));
+/* Stands in for sky light until the HDRI has loaded. */
+const fillLight = new THREE.HemisphereLight(0xffffff, 0x3a7ca5, 1.6);
+scene.add(fillLight);
+
+const sunLight = new THREE.DirectionalLight(sunUniforms.sunColor.value, 2.4);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.set(2048, 2048);
+sunLight.shadow.radius = 3;
+sunLight.shadow.bias = -0.0004;
+sunLight.shadow.normalBias = 0.05;
+Object.assign(sunLight.shadow.camera, { left: -55, right: 55, top: 55, bottom: -55, near: 10, far: 320 });
+scene.add(sunLight, sunLight.target);
+
+const water = createWater();
 scene.add(water);
 
-function updateWater(time) {
-  for (let i = 0; i < waterPositions.count; i++) {
-    waterPositions.setY(i, waveHeight(waterBase[i * 2], waterBase[i * 2 + 1], time));
-  }
-  waterPositions.needsUpdate = true;
-}
+/* The reflection renders the scene a second time, so Low quality refreshes it less often. */
+let frameNumber = 0;
+let reflectionInterval = 1;
+const renderReflection = water.onBeforeRender;
+water.onBeforeRender = (...args) => {
+  if (frameNumber % reflectionInterval === 0) renderReflection(...args);
+};
 
 /* ---------- Cruise ship ---------- */
 
-function createHullGeometry(depth) {
-  const outline = new THREE.Shape();
-  outline.moveTo(-2.3, -8);
-  outline.lineTo(2.3, -8);
-  outline.lineTo(2.7, 2);
-  outline.quadraticCurveTo(2.4, 6.5, 0, 10);
-  outline.quadraticCurveTo(-2.4, 6.5, -2.7, 2);
-  outline.lineTo(-2.3, -8);
-  const geometry = new THREE.ExtrudeGeometry(outline, { depth, bevelEnabled: false, curveSegments: 4 });
-  geometry.rotateX(-Math.PI / 2);
-  return geometry;
-}
-
-function createShip() {
-  const ship = new THREE.Group();
-
-  const lowerHull = new THREE.Mesh(createHullGeometry(1.3), flatMaterial(0x7d1f2c));
-  lowerHull.scale.set(0.95, 1, 0.98);
-  lowerHull.position.y = -0.9;
-  ship.add(lowerHull);
-
-  const upperHull = new THREE.Mesh(createHullGeometry(1.2), flatMaterial(0xf4f1ee));
-  upperHull.position.y = 0.4;
-  ship.add(upperHull);
-
-  const white = 0xffffff;
-  const glass = 0x1b3a5c;
-  addMesh(ship, new THREE.BoxGeometry(4.4, 1.3, 9), white, 0, 2.25, 1.5);
-  addMesh(ship, new THREE.BoxGeometry(4.5, 0.28, 8.8), glass, 0, 2.3, 1.5);
-  addMesh(ship, new THREE.BoxGeometry(3.8, 1.2, 7), white, 0, 3.5, 2.5);
-  addMesh(ship, new THREE.BoxGeometry(3.9, 0.26, 6.8), glass, 0, 3.55, 2.5);
-  addMesh(ship, new THREE.BoxGeometry(3.2, 1.1, 5), white, 0, 4.65, 3);
-  addMesh(ship, new THREE.BoxGeometry(3.3, 0.24, 4.8), glass, 0, 4.7, 3);
-
-  addMesh(ship, new THREE.BoxGeometry(3.4, 1.1, 2), white, 0, 3.45, -1.8);
-  addMesh(ship, new THREE.BoxGeometry(3.5, 0.4, 2.05), glass, 0, 3.6, -1.8);
-  addMesh(ship, new THREE.CylinderGeometry(0.04, 0.04, 2, 4), 0xcccccc, 0, 5, -1.8);
-
-  addMesh(ship, new THREE.CylinderGeometry(0.75, 0.95, 2.4, 10), 0xff8a3d, 0, 6.4, 3.2);
-  addMesh(ship, new THREE.CylinderGeometry(0.8, 0.8, 0.5, 10), 0x2a1a30, 0, 7.45, 3.2);
-
-  const lifeboatGeometry = new THREE.BoxGeometry(0.6, 0.5, 2.2);
-  addMesh(ship, lifeboatGeometry, 0xff8a3d, 2.5, 2.4, 1);
-  addMesh(ship, lifeboatGeometry, 0xff8a3d, -2.5, 2.4, 1);
-
-  return ship;
-}
-
-const shipModel = createShip();
+const shipModel = createShipModel();
 shipModel.rotation.order = "YXZ";
 scene.add(shipModel);
 
 /* ---------- World ---------- */
 
 const random = createRandom(7);
+const lighthouseBeams = createLighthouseBeams();
 const colliders = [];
 
 function randomPointInDisk(radius) {
@@ -174,13 +130,8 @@ function isFarFromColliders(x, z, margin) {
 }
 
 function createIslands() {
-  const palmTrunkGeometry = new THREE.CylinderGeometry(0.18, 0.28, 3.2, 5);
-  palmTrunkGeometry.translate(0, 1.6, 0);
-  const palmLeavesGeometry = new THREE.ConeGeometry(1.9, 1.1, 6);
-  palmLeavesGeometry.translate(0, 3.5, 0);
   const maxPalms = 80;
-  const palmTrunks = new THREE.InstancedMesh(palmTrunkGeometry, flatMaterial(0x7a5230), maxPalms);
-  const palmLeaves = new THREE.InstancedMesh(palmLeavesGeometry, flatMaterial(0x2e9e50), maxPalms);
+  const [palmTrunks, palmLeaves] = createPalms(maxPalms);
   let palmCount = 0;
   const palmMatrix = new THREE.Matrix4();
   const palmQuaternion = new THREE.Quaternion();
@@ -194,21 +145,16 @@ function createIslands() {
     if (Math.hypot(x, z) < 45 + radius) continue;
     if (!isFarFromColliders(x, z, radius + 14)) continue;
 
-    const island = new THREE.Group();
+    const island = createIslandModel(radius, attempts, index > 0, random);
     island.position.set(x, 0, z);
-    addMesh(island, new THREE.CylinderGeometry(radius * 0.85, radius, 2.4, 10), 0xe8d49a, 0, -0.3, 0);
-    addMesh(island, new THREE.CylinderGeometry(radius * 0.65, radius * 0.7, 0.4, 10), 0x4caf50, 0, 0.9, 0);
 
     if (index === 0) {
-      addMesh(island, new THREE.CylinderGeometry(1.5, 2, 3.6, 8), 0xf2f2f2, 0, 2.7, 0);
-      addMesh(island, new THREE.CylinderGeometry(1.3, 1.5, 3.6, 8), 0xd63a3a, 0, 6.1, 0);
-      addMesh(island, new THREE.CylinderGeometry(1.1, 1.3, 3.6, 8), 0xf2f2f2, 0, 9.5, 0);
-      addMesh(island, new THREE.CylinderGeometry(1.3, 1.3, 1.4, 8), 0xffe27a, 0, 12, 0).material = new THREE.MeshBasicMaterial({ color: 0xffe27a });
-      addMesh(island, new THREE.ConeGeometry(1.7, 1.4, 8), 0xd63a3a, 0, 13.4, 0);
-    } else {
-      const hillHeight = 6 + random() * 4;
-      addMesh(island, new THREE.ConeGeometry(radius * 0.55, hillHeight, 6), 0x3f9d4a, 0, 1.1 + hillHeight / 2, 0);
-      addMesh(island, new THREE.ConeGeometry(radius * 0.3, hillHeight * 0.6, 6), 0x8a8f99, radius * 0.18, 1.1 + hillHeight * 0.45, radius * 0.1);
+      island.add(createLighthouseModel());
+      lighthouseBeams.position.set(x, 12.15, z);
+      scene.add(lighthouseBeams);
+      const lighthouseShadow = createContactShadow(8);
+      lighthouseShadow.position.y = 1.12;
+      island.add(lighthouseShadow);
     }
     scene.add(island);
     colliders.push({ x, z, r: radius * 0.95 });
@@ -227,6 +173,10 @@ function createIslands() {
       );
       palmTrunks.setMatrixAt(palmCount, palmMatrix);
       palmLeaves.setMatrixAt(palmCount, palmMatrix);
+      const onGrass = distance < radius * 0.68;
+      const palmShadow = createContactShadow(2.6 * scale);
+      palmShadow.position.set(x + Math.cos(angle) * distance, onGrass ? 1.12 : 0.92, z + Math.sin(angle) * distance);
+      scene.add(palmShadow);
       palmCount++;
     }
     index++;
@@ -237,16 +187,17 @@ function createIslands() {
 }
 
 function createRocks() {
-  const rockGeometry = new THREE.DodecahedronGeometry(1, 0);
   let placed = 0;
   for (let attempts = 0; placed < 18 && attempts < 400; attempts++) {
     const radius = 2 + random() * 1.5;
     const { x, z } = randomPointInDisk(170);
     if (Math.hypot(x, z) < 30) continue;
     if (!isFarFromColliders(x, z, radius + 8)) continue;
-    const rock = addMesh(scene, rockGeometry, 0x7a7f8c, x, radius * 0.25, z);
+    const rock = createRockModel(placed);
+    rock.position.set(x, radius * 0.2, z);
     rock.scale.set(radius, radius * 0.8, radius);
-    rock.rotation.y = random() * Math.PI;
+    rock.rotation.y = random() * Math.PI * 2;
+    scene.add(rock);
     colliders.push({ x, z, r: radius * 0.9 });
     placed++;
   }
@@ -254,43 +205,28 @@ function createRocks() {
 
 function createBoundaryMarkers() {
   const markerCount = 48;
-  const markers = new THREE.InstancedMesh(new THREE.ConeGeometry(0.8, 3, 5), flatMaterial(0xff5a4d), markerCount);
+  const markers = createBuoys(markerCount);
   const matrix = new THREE.Matrix4();
   for (let i = 0; i < markerCount; i++) {
     const angle = (i / markerCount) * Math.PI * 2;
-    matrix.makeTranslation(Math.cos(angle) * (WORLD_RADIUS + 6), 1, Math.sin(angle) * (WORLD_RADIUS + 6));
+    matrix.makeTranslation(Math.cos(angle) * (WORLD_RADIUS + 6), 0, Math.sin(angle) * (WORLD_RADIUS + 6));
     markers.setMatrixAt(i, matrix);
   }
   scene.add(markers);
 }
 
-const clouds = [];
-function createClouds() {
-  const cloudGeometry = new THREE.IcosahedronGeometry(1, 0);
-  for (let i = 0; i < 12; i++) {
-    const cloud = new THREE.Group();
-    for (let p = 0; p < 3; p++) {
-      const puff = addMesh(cloud, cloudGeometry, 0xffffff, p * 5 - 5, random() * 1.5, random() * 3);
-      puff.scale.set(5 + random() * 3, 2.5 + random() * 1.5, 4 + random() * 2);
-    }
-    cloud.position.set((random() - 0.5) * 520, 50 + random() * 25, (random() - 0.5) * 520);
-    scene.add(cloud);
-    clouds.push(cloud);
-  }
-}
-
 createIslands();
 createRocks();
 createBoundaryMarkers();
-createClouds();
 
 /* ---------- Passengers (pickups) ---------- */
 
 const pickups = [];
 function createPickups() {
-  const ringGeometry = new THREE.TorusGeometry(1.4, 0.4, 6, 12);
+  const shirtColors = [0xff6b5e, 0x4aa8ff, 0xffc93d, 0xc86bfa];
+  const ringGeometry = new THREE.TorusGeometry(2.1, 0.08, 6, 40).rotateX(Math.PI / 2);
   const beamGeometry = new THREE.CylinderGeometry(0.5, 0.5, 30, 6, 1, true);
-  const ringMaterial = new THREE.MeshBasicMaterial({ color: 0xffa63d });
+  const ringMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffa63d).multiplyScalar(2.5) });
   const beamMaterial = new THREE.MeshBasicMaterial({ color: 0xffd36b, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide });
 
   while (pickups.length < PICKUP_TOTAL) {
@@ -300,9 +236,11 @@ function createPickups() {
     if (pickups.some((p) => Math.hypot(x - p.x, z - p.z) < 25)) continue;
 
     const group = new THREE.Group();
-    group.add(new THREE.Mesh(ringGeometry, ringMaterial));
+    const ring = new THREE.Mesh(ringGeometry, ringMaterial);
+    ring.position.y = -0.55;
+    group.add(ring, createPassengerModel(shirtColors[pickups.length % shirtColors.length]));
     const beam = new THREE.Mesh(beamGeometry, beamMaterial);
-    beam.position.y = 15;
+    beam.position.y = 18;
     group.add(beam);
     group.position.set(x, 1, z);
     scene.add(group);
@@ -313,8 +251,8 @@ createPickups();
 
 /* ---------- Wake foam ---------- */
 
-const WAKE_POOL_SIZE = 32;
-const wakeMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false });
+const WAKE_POOL_SIZE = 80;
+const wakeMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, map: softDotTexture, transparent: true, opacity: 0.5, depthWrite: false });
 const wakeGeometry = new THREE.CircleGeometry(1, 12);
 wakeGeometry.rotateX(-Math.PI / 2);
 const wake = [];
@@ -331,14 +269,14 @@ function spawnWake(x, z) {
   const particle = wake[wakeIndex];
   wakeIndex = (wakeIndex + 1) % WAKE_POOL_SIZE;
   particle.age = 0;
-  particle.mesh.position.set(x, 0.45, z);
+  particle.mesh.position.set(x, 0.15, z);
   particle.mesh.visible = true;
 }
 
 function updateWake(dt, playing) {
   wakeTimer -= dt;
   if (playing && ship.speed > 3 && wakeTimer <= 0) {
-    wakeTimer = 0.07;
+    wakeTimer = 0.045;
     const sternX = ship.x + Math.sin(ship.heading) * 8;
     const sternZ = ship.z + Math.cos(ship.heading) * 8;
     const sideX = Math.cos(ship.heading) * 2.2;
@@ -353,8 +291,53 @@ function updateWake(dt, playing) {
       particle.mesh.visible = false;
       continue;
     }
-    const size = (1 - particle.age) * 1.0;
+    const size = (1 - particle.age) * 1.1;
     particle.mesh.scale.set(size, 1, size);
+  }
+}
+
+/* ---------- Smoke, spray and sparkles ---------- */
+
+const particles = createParticles();
+scene.add(particles.points);
+
+const smokeColor = new THREE.Color(0x9a96a0);
+const sprayColor = new THREE.Color(0xf2fbff);
+const sparkleColor = new THREE.Color(0xffc24d).multiplyScalar(4);
+const spawnPoint = new THREE.Vector3();
+const spawnVelocity = new THREE.Vector3();
+let smokeTimer = 0;
+let sprayTimer = 0;
+
+function emitShipParticles(dt) {
+  smokeTimer -= dt;
+  if (smokeTimer <= 0) {
+    smokeTimer = 0.11;
+    for (const funnelTop of FUNNEL_TOPS) {
+      shipModel.localToWorld(spawnPoint.copy(funnelTop));
+      spawnVelocity.set(Math.random() - 0.5, 2 + Math.random(), Math.random() - 0.5);
+      particles.emit({ position: spawnPoint, velocity: spawnVelocity, color: smokeColor, opacity: 0.35, size: 0.9, growth: 1.3, life: 2.4 });
+    }
+  }
+
+  sprayTimer -= dt;
+  if (game.state !== "playing" || ship.speed < 6 || sprayTimer > 0) return;
+  sprayTimer = 0.04;
+  for (const side of [-1, 1]) {
+    spawnPoint.set(side * 1.6, 0, -8);
+    shipModel.localToWorld(spawnPoint);
+    spawnPoint.y = 0.3;
+    spawnVelocity.set(side * (2 + Math.random() * 2), 2 + Math.random() * 2, (Math.random() - 0.5) * 2);
+    spawnVelocity.applyAxisAngle(THREE.Object3D.DEFAULT_UP, ship.heading);
+    particles.emit({ position: spawnPoint, velocity: spawnVelocity, color: sprayColor, opacity: 0.8, size: 0.5, growth: 0.6, life: 0.8, gravity: 9 });
+  }
+}
+
+function emitPickupSparkles(x, z) {
+  spawnPoint.set(x, 1.5, z);
+  for (let i = 0; i < 40; i++) {
+    spawnVelocity.set(Math.random() * 10 - 5, 3 + Math.random() * 8, Math.random() * 10 - 5);
+    particles.emit({ position: spawnPoint, velocity: spawnVelocity, color: sparkleColor, opacity: 1, size: 0.6, growth: 0, life: 1.1, gravity: 10 });
   }
 }
 
@@ -366,13 +349,19 @@ const game = { state: "menu", elapsed: 0, collected: 0, orbit: 0 };
 let clock = 0;
 
 function resetGame() {
-  Object.assign(ship, { x: 0, z: 0, heading: 0, speed: 0, steer: 0, bumpCooldown: 0 });
+  Object.assign(ship, { x: 0, z: 0, heading: headingTowardSun(), speed: 0, steer: 0, bumpCooldown: 0 });
   Object.assign(game, { elapsed: 0, collected: 0 });
   for (const pickup of pickups) {
     pickup.collected = false;
     pickup.group.visible = true;
   }
   for (const particle of wake) particle.mesh.visible = false;
+  particles.clear();
+}
+
+function headingTowardSun() {
+  const { x, z } = sunUniforms.sunDirection.value;
+  return Math.atan2(-x, -z) + 0.6;
 }
 
 function formatTime(seconds) {
@@ -488,6 +477,7 @@ function checkPickups() {
     if (Math.hypot(ship.x - pickup.x, ship.z - pickup.z) > 6) continue;
     pickup.collected = true;
     pickup.group.visible = false;
+    emitPickupSparkles(pickup.x, pickup.z);
     game.collected++;
     showToast(`Passenger aboard! ${game.collected} / ${PICKUP_TOTAL}`);
   }
@@ -544,10 +534,9 @@ function updateCamera(dt) {
   }
   camera.position.lerp(cameraGoal, 1 - Math.exp(-dt * 3));
   camera.lookAt(cameraTarget);
-  sun.position.set(camera.position.x - 200, 130, camera.position.z - 320);
 }
 
-function updateScene(dt) {
+function updateScene() {
   const wave = waveHeight(ship.x, ship.z, clock);
   shipModel.position.set(ship.x, 0.35 + wave * 0.8, ship.z);
   shipModel.rotation.set(
@@ -558,32 +547,66 @@ function updateScene(dt) {
 
   for (const pickup of pickups) {
     if (pickup.collected) continue;
-    pickup.group.position.y = 1 + Math.sin(clock * 2 + pickup.phase) * 0.35;
-    pickup.group.rotation.y = clock * 1.5;
+    pickup.group.position.y = 0.85 + Math.sin(clock * 2 + pickup.phase) * 0.18;
+    pickup.group.rotation.y = clock * 0.6 + pickup.phase;
   }
-  for (const cloud of clouds) {
-    cloud.position.x += dt * 1.5;
-    if (cloud.position.x > 280) cloud.position.x = -280;
-  }
+  lighthouseBeams.rotation.y = clock * 0.6;
+  water.material.uniforms.time.value = clock * 0.6;
+
+  sunLight.target.position.set(ship.x, 0, ship.z);
+  sunLight.position.copy(sunUniforms.sunDirection.value).multiplyScalar(160).add(sunLight.target.position);
 }
+
+const post = createPostProcessing(renderer, sunUniforms);
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+let pixelRatio = 1;
+let highQuality = true;
 
 function resize() {
   const width = stage.clientWidth;
   const height = stage.clientHeight;
+  renderer.setPixelRatio(pixelRatio);
   renderer.setSize(width, height, false);
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
+  post.setSize();
+  particles.material.uniforms.viewportScale.value = (height * pixelRatio) / 2;
 }
 
-let pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
-renderer.setPixelRatio(pixelRatio);
-new ResizeObserver(resize).observe(stage);
-resize();
+function setQuality(high) {
+  highQuality = high;
+  pixelRatio = high ? Math.min(window.devicePixelRatio || 1, 1.5) : 1;
+  reflectionInterval = high ? 1 : 3;
+  sunLight.castShadow = high;
+  post.setHighQuality(high);
+  qualityButton.textContent = `Quality: ${high ? "High" : "Low"}`;
+  resize();
+}
 
-/* Lower the render resolution automatically if the frame rate is poor. */
+function readQuality() {
+  try {
+    return localStorage.getItem(QUALITY_KEY) !== "low";
+  } catch {
+    return true;
+  }
+}
+
+qualityButton.addEventListener("click", () => {
+  setQuality(!highQuality);
+  try {
+    localStorage.setItem(QUALITY_KEY, highQuality ? "high" : "low");
+  } catch {
+    /* Storage can be unavailable in private browsing. */
+  }
+  qualityButton.blur();
+});
+
+new ResizeObserver(resize).observe(stage);
+setQuality(readQuality());
+
+/* Lower the render resolution, then switch to Low quality, if the frame rate is poor. */
 let slowFrameSum = 0;
 let slowFrameCount = 0;
-let waterStride = 2;
 function adaptQuality(dt) {
   slowFrameSum += dt;
   slowFrameCount++;
@@ -594,33 +617,40 @@ function adaptQuality(dt) {
   if (averageFrame <= 1 / 40) return;
   if (pixelRatio > 0.7) {
     pixelRatio = Math.max(0.7, pixelRatio - 0.2);
-    renderer.setPixelRatio(pixelRatio);
     resize();
-  } else {
-    waterStride = 4;
+  } else if (highQuality) {
+    setQuality(false);
   }
 }
 
-let frameNumber = 0;
 let lastTime = performance.now();
 function frame(now) {
   requestAnimationFrame(frame);
-  const dt = Math.min((now - lastTime) / 1000, 0.05);
+  const elapsed = (now - lastTime) / 1000;
+  const dt = THREE.MathUtils.clamp(elapsed, 0, 0.05);
   lastTime = now;
-  clock += dt;
   frameNumber++;
 
+  const paused = game.state === "paused";
+  if (!paused) clock += dt;
   if (game.state === "playing") {
     game.elapsed += dt;
     stepShip(dt);
     checkPickups();
     updateHud(dt);
   }
-  updateWake(dt, game.state === "playing");
-  if (frameNumber % waterStride === 0) updateWater(clock);
-  updateScene(dt);
+  updateScene();
   updateCamera(dt);
-  renderer.render(scene, camera);
+  if (!paused) {
+    updateWake(dt, game.state === "playing");
+    emitShipParticles(dt);
+    particles.update(dt);
+  }
+  post.render(scene, camera, {
+    focus: shipModel.position,
+    motionBlur: game.state === "playing" && !reducedMotion,
+    frameTime: dt,
+  });
   adaptQuality(dt);
 }
 
@@ -678,6 +708,12 @@ touchControls.querySelectorAll("button").forEach((button) => {
   button.addEventListener("pointercancel", release);
 });
 
+loadSky(scene)
+  .then(() => {
+    scene.remove(fillLight);
+    if (game.state === "menu") ship.heading = headingTowardSun();
+  })
+  .catch((error) => console.warn("The HDRI sky could not be loaded", error));
+
 showOverlay("Set sail", `Pick up all ${PICKUP_TOTAL} passengers as fast as you can. Follow the orange beams.`, "Set sail");
 requestAnimationFrame(frame);
-
